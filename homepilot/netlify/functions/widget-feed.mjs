@@ -106,9 +106,10 @@ export default async (req) => {
   }
   if (token !== expected) return new Response("Not found", { status: 404 });
 
-  const res = await fetch(`${supabaseUrl}/rest/v1/household?id=eq.homepilot&select=data`, {
-    headers: { apikey: serviceKey, Authorization: `Bearer ${serviceKey}` },
-  });
+  // New "sb_secret_..." keys go in apikey only; legacy service_role keys (JWT) also need Authorization.
+  const headers = { apikey: serviceKey };
+  if (serviceKey.startsWith("eyJ")) headers.Authorization = `Bearer ${serviceKey}`;
+  const res = await fetch(`${supabaseUrl}/rest/v1/household?id=eq.homepilot&select=data`, { headers });
   if (!res.ok) return new Response("Upstream error", { status: 502 });
   const rows = await res.json();
   const data = rows?.[0]?.data;
