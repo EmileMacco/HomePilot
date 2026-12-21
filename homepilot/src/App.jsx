@@ -984,7 +984,18 @@ export default function HuishoudApp() {
   const [pregnancyViewWeek, setPregnancyViewWeek] = useState(null);
   const [user, setUser] = useState(null);
   const [data, setData] = useState({ stores: DEFAULT_STORES, lists: {}, cards: [], events: [], birthdays: [], todos: [], storeColors: {}, favorites: {}, favoriteLocations: [], meals: [], weekPlan: {}, pregnancy: { startDate: "" } });
-  const [activeStore, setActiveStore] = useState(DEFAULT_STORES[0]);
+  const [activeStore, setActiveStore] = useState(() => {
+    try {
+      return localStorage.getItem("homepilot-active-store") || DEFAULT_STORES[0];
+    } catch (e) {
+      return DEFAULT_STORES[0];
+    }
+  });
+  useEffect(() => {
+    try {
+      if (activeStore) localStorage.setItem("homepilot-active-store", activeStore);
+    } catch (e) {}
+  }, [activeStore]);
   const [loading, setLoading] = useState(true);
   const [newItem, setNewItem] = useState("");
   const [pasteOpen, setPasteOpen] = useState(false);
@@ -1058,8 +1069,9 @@ export default function HuishoudApp() {
   const [authLoading, setAuthLoading] = useState(false);
 
   useEffect(() => {
-    supabase.auth.getSession().then(({ data }) => setSession(data.session));
-    const { data: listener } = supabase.auth.onAuthStateChange((_event, s) => setSession(s));
+    const keepSame = (next) => (prev) => (prev && next && prev.user?.id === next.user?.id ? prev : next);
+    supabase.auth.getSession().then(({ data }) => setSession(keepSame(data.session)));
+    const { data: listener } = supabase.auth.onAuthStateChange((_event, s) => setSession(keepSame(s)));
     return () => listener.subscription.unsubscribe();
   }, []);
 
@@ -1110,12 +1122,12 @@ export default function HuishoudApp() {
             }));
             merged.todos = [...(merged.todos || []), ...seedTasks];
             setData(merged);
-            if (merged.stores?.length) setActiveStore(merged.stores[0]);
+            if (merged.stores?.length) setActiveStore((cur) => (merged.stores.includes(cur) ? cur : merged.stores[0]));
             const pushed = await pushHousehold(merged);
             if (pushed) lastSyncRef.current = pushed.updated_at;
           } else {
             setData(merged);
-            if (merged.stores?.length) setActiveStore(merged.stores[0]);
+            if (merged.stores?.length) setActiveStore((cur) => (merged.stores.includes(cur) ? cur : merged.stores[0]));
             lastSyncRef.current = row.updated_at;
           }
           setSyncStatus("ok");
