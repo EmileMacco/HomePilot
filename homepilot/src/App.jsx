@@ -996,7 +996,17 @@ export default function HuishoudApp() {
       if (activeStore) localStorage.setItem("homepilot-active-store", activeStore);
     } catch (e) {}
   }, [activeStore]);
+
   const [loading, setLoading] = useState(true);
+  const storeChipRefs = useRef({});
+  useEffect(() => {
+    if (tab !== "boodschappen") return undefined;
+    const t = setTimeout(() => {
+      const el = storeChipRefs.current[activeStore];
+      if (el && el.scrollIntoView) el.scrollIntoView({ inline: "center", block: "nearest", behavior: "smooth" });
+    }, 50);
+    return () => clearTimeout(t);
+  }, [activeStore, tab, loading, data.stores.length]);
   const [newItem, setNewItem] = useState("");
   const [pasteOpen, setPasteOpen] = useState(false);
   const [pasteText, setPasteText] = useState("");
@@ -2463,6 +2473,9 @@ export default function HuishoudApp() {
                 return (
                   <button
                     key={s}
+                    ref={(el) => {
+                      storeChipRefs.current[s] = el;
+                    }}
                     onClick={() => setActiveStore(s)}
                     style={{
                       flexShrink: 0,
