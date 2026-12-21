@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from "react";
-import { ShoppingCart, CreditCard, Plus, X, Check, Store, User, Loader2, Trash2, Calendar, Home, ListChecks, Star, GripVertical, MapPin, UtensilsCrossed, Pencil, Baby } from "lucide-react";
+import { ShoppingCart, CreditCard, Plus, X, Check, Store, User, Loader2, Trash2, Calendar, Home, ListChecks, Star, GripVertical, MapPin, UtensilsCrossed, Pencil, Baby, ClipboardPaste } from "lucide-react";
 import { createClient } from "@supabase/supabase-js";
 import { DndContext, closestCenter, PointerSensor, useSensor, useSensors } from "@dnd-kit/core";
 import { SortableContext, verticalListSortingStrategy, useSortable, arrayMove } from "@dnd-kit/sortable";
@@ -309,6 +309,57 @@ function pregnancyWeekDay(startDate) {
   const diffDays = Math.round((fromISO(toISO(new Date())) - fromISO(startDate)) / 86400000);
   if (diffDays < 0) return null;
   return { week: Math.floor(diffDays / 7), day: diffDays % 7 };
+}
+
+const INGREDIENT_UNITS = {
+  g: "g", gr: "g", gram: "g", kg: "kg", kilo: "kg", ml: "ml", l: "l", liter: "l", dl: "dl", cl: "cl",
+  el: "el", eetlepel: "el", eetlepels: "el", tl: "tl", theelepel: "tl", theelepels: "tl",
+  stuk: "stuk", stuks: "stuks", st: "st", blik: "blik", blikje: "blik", bos: "bos", bosje: "bosje",
+  teen: "teen", tenen: "tenen", teentje: "teentje", teentjes: "teentjes", snufje: "snufje", plak: "plak", plakken: "plakken", plakje: "plakje",
+  pak: "pak", pakje: "pakje", zakje: "zakje", handje: "handje", bol: "bol", takje: "takje", takjes: "takjes",
+  potje: "potje", pot: "pot", bakje: "bakje", scheut: "scheut", mespunt: "mespunt", cup: "cup", cups: "cups",
+};
+const FRACTIONS = { "½": "0,5", "¼": "0,25", "¾": "0,75", "⅓": "⅓", "⅔": "⅔" };
+
+function ingredientKey(name) {
+  return (name || "").toLowerCase().replace(/\s+/g, " ").trim();
+}
+
+function parseIngredientLine(raw) {
+  let line = (raw || "").replace(/^[\s\-–—•*·▢☐☑✓✔□●○▪►>]+/, "").trim();
+  if (!line) return null;
+  if (/^(ingredi[eë]nten|bereiding|voor\s+.*|benodigdheden|boodschappen)\s*:?\s*$/i.test(line)) return null;
+  if (/:\s*$/.test(line)) return null;
+  if (!/[a-zA-ZÀ-ÿ]/.test(line)) return null;
+  line = line.replace(/[½¼¾⅓⅔]/g, (m) => " " + FRACTIONS[m] + " ").replace(/\s+/g, " ").trim();
+  const m = line.match(/^(\d+(?:[.,]\d+)?(?:\s*[-–]\s*\d+(?:[.,]\d+)?)?(?:\s+\d\/\d)?|\d\/\d|0,\d+)?\s*([a-zA-Zà-ÿ]+\.?)?\s*(.*)$/);
+  let amount = "";
+  let rest = line;
+  if (m && m[1]) {
+    const num = m[1].replace(/\s+/g, " ").trim();
+    const unitWord = (m[2] || "").replace(/\.$/, "").toLowerCase();
+    if (unitWord && INGREDIENT_UNITS[unitWord]) {
+      amount = `${num} ${INGREDIENT_UNITS[unitWord]}`;
+      rest = (m[3] || "").trim();
+    } else {
+      amount = num;
+      rest = `${m[2] || ""} ${m[3] || ""}`.trim();
+    }
+  }
+  rest = rest.replace(/^(van\s+(de|het|een)\s+|van\s+|de\s+|het\s+|een\s+)/i, "").trim();
+  const comma = rest.indexOf(",");
+  if (comma > 0) rest = rest.slice(0, comma).trim();
+  rest = rest.replace(/\s*\(.*?\)\s*/g, " ").replace(/\s+/g, " ").trim();
+  if (!rest) return null;
+  rest = rest.charAt(0).toLowerCase() + rest.slice(1);
+  return { text: rest, amount };
+}
+
+function parseIngredientBlock(textBlock) {
+  return (textBlock || "")
+    .split(/\r?\n/)
+    .map(parseIngredientLine)
+    .filter(Boolean);
 }
 
 function isItemActive(it, todayIso) {
@@ -871,6 +922,9 @@ export default function HuishoudApp() {
   const [activeStore, setActiveStore] = useState(DEFAULT_STORES[0]);
   const [loading, setLoading] = useState(true);
   const [newItem, setNewItem] = useState("");
+  const [pasteOpen, setPasteOpen] = useState(false);
+  const [pasteText, setPasteText] = useState("");
+  const [pasteRows, setPasteRows] = useState(null);
   const [editingItem, setEditingItem] = useState(null);
   const [itemDraft, setItemDraft] = useState({ text: "", validFrom: "", validTo: "", qty: 1 });
   const [showAddStore, setShowAddStore] = useState(false);
@@ -973,7 +1027,7 @@ export default function HuishoudApp() {
         const row = await fetchHousehold();
         if (row) {
           const parsed = row.data || {};
-          const merged = { stores: DEFAULT_STORES, lists: {}, cards: [], events: [], birthdays: [], todos: [], storeColors: {}, favorites: {}, favoriteLocations: [], meals: [], weekPlan: {}, pregnancy: {}, ...parsed };
+          const merged = { stores: DEFAULT_STORES, lists: {}, cards: [], events: [], birthdays: [], todos: [], storeColors: {}, favorites: {}, favoriteLocations: [], meals: [], weekPlan: {}, pregnancy: {}, ingredientStores: {}, ...parsed };
           if (!merged.pregnancy?.tasksSeeded) {
             merged.pregnancy = { ...merged.pregnancy, startDate: PREGNANCY_START, tasksSeeded: true };
             const existingTitles = new Set((merged.todos || []).filter((t) => t.fromPregnancy).map((t) => t.title));
@@ -1065,6 +1119,54 @@ export default function HuishoudApp() {
     const item = { id: Date.now().toString(36), text: newItem.trim(), done: false, addedBy: user, qty: 1 };
     save({ ...data, lists: { ...data.lists, [activeStore]: [...list, item] } });
     setNewItem("");
+  };
+
+  const openPaste = () => {
+    setPasteText("");
+    setPasteRows(null);
+    setPasteOpen(true);
+  };
+
+  const closePaste = () => {
+    setPasteOpen(false);
+    setPasteText("");
+    setPasteRows(null);
+  };
+
+  const readPastedRecipe = () => {
+    const parsed = parseIngredientBlock(pasteText);
+    const memory = data.ingredientStores || {};
+    const rows = parsed.map((r, i) => {
+      const remembered = memory[ingredientKey(r.text)];
+      const store = remembered && data.stores.includes(remembered) ? remembered : "";
+      return { id: `p${i}`, text: r.text, amount: r.amount, store, remembered: !!store, checked: true };
+    });
+    setPasteRows(rows);
+  };
+
+  const updatePasteRow = (id, patch) => {
+    setPasteRows((rows) => rows.map((r) => (r.id === id ? { ...r, ...patch } : r)));
+  };
+
+  const confirmPasteToGroceries = () => {
+    if (!pasteRows) return;
+    const toAdd = pasteRows.filter((r) => r.checked && r.store && r.text.trim());
+    if (toAdd.length === 0) return;
+    const nextLists = { ...data.lists };
+    const nextMemory = { ...(data.ingredientStores || {}) };
+    toAdd.forEach((r) => {
+      const itemText = r.amount ? `${r.text.trim()} (${r.amount})` : r.text.trim();
+      const list = nextLists[r.store] || [];
+      const existing = list.find((it) => !it.done && it.text.toLowerCase() === itemText.toLowerCase());
+      if (existing) {
+        nextLists[r.store] = list.map((it) => (it.id === existing.id ? { ...it, qty: (it.qty || 1) + 1 } : it));
+      } else {
+        nextLists[r.store] = [...list, { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), text: itemText, done: false, addedBy: user, qty: 1 }];
+      }
+      nextMemory[ingredientKey(r.text)] = r.store;
+    });
+    save({ ...data, lists: nextLists, ingredientStores: nextMemory });
+    closePaste();
   };
 
   const toggleItem = (id) => {
@@ -1224,7 +1326,11 @@ export default function HuishoudApp() {
       }
       byStore[ing.store] = (byStore[ing.store] || 0) + 1;
     });
-    save({ ...data, lists: nextLists });
+    const learned = { ...(data.ingredientStores || {}) };
+    toAdd.forEach((ing) => {
+      learned[ingredientKey(ing.text)] = ing.store;
+    });
+    save({ ...data, lists: nextLists, ingredientStores: learned });
     setMealConfirmedInfo({ count: toAdd.length, byStore, mealName: activeMeal.name, skipped: skippedNoStore });
     setMealView("confirmed");
   };
@@ -4598,6 +4704,13 @@ export default function HuishoudApp() {
               placeholder={`Toevoegen aan ${activeStore}...`}
               style={{ ...inputStyle, flex: 1, border: "none", background: THEME.bg }}
             />
+            <button
+              onClick={openPaste}
+              aria-label="Recept plakken"
+              style={{ ...smallBtn, background: "#fff", color: theme.bg, border: `1px solid ${theme.bg}`, width: 44, padding: 0, display: "flex", alignItems: "center", justifyContent: "center" }}
+            >
+              <ClipboardPaste size={18} />
+            </button>
             <button onClick={addItem} style={{ ...smallBtn, background: theme.bg, width: 44, padding: 0, display: "flex", alignItems: "center", justifyContent: "center" }}>
               <Plus size={18} />
             </button>
@@ -4894,6 +5007,159 @@ export default function HuishoudApp() {
                 Annuleren
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {pasteOpen && (
+        <div
+          onClick={closePaste}
+          style={{ position: "absolute", inset: 0, background: "rgba(15,42,74,0.45)", display: "flex", alignItems: "flex-end", justifyContent: "center", zIndex: 45 }}
+        >
+          <div
+            onClick={(ev) => ev.stopPropagation()}
+            style={{ background: "#fff", borderRadius: "16px 16px 0 0", padding: 16, width: "100%", maxWidth: 480, maxHeight: "88%", display: "flex", flexDirection: "column", boxShadow: "0 -12px 40px rgba(15,42,74,0.3)", boxSizing: "border-box" }}
+          >
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 12 }}>
+              <div style={{ fontFamily: FONT_DISPLAY, fontSize: 16, fontWeight: 700, color: THEME.text }}>
+                {pasteRows ? "Wat heb je nodig?" : "Recept plakken"}
+              </div>
+              <button onClick={closePaste} aria-label="Sluiten" style={{ background: "none", border: "none", cursor: "pointer", color: THEME.textMuted, display: "flex", padding: 4 }}>
+                <X size={18} />
+              </button>
+            </div>
+
+            {!pasteRows && (
+              <>
+                <div style={{ fontFamily: FONT_BODY, fontSize: 13, color: THEME.textMuted, marginBottom: 8 }}>
+                  Plak de ingrediënten, één per regel. Op je iPhone kun je tekst uit een foto kopiëren met Live Text.
+                </div>
+                <textarea
+                  value={pasteText}
+                  onChange={(e) => setPasteText(e.target.value)}
+                  placeholder={"400 g kipfilet\n1 ui\n2 el olijfolie"}
+                  rows={9}
+                  style={{ ...inputStyle, width: "100%", resize: "none", marginBottom: 12, lineHeight: 1.4 }}
+                />
+                <button
+                  onClick={readPastedRecipe}
+                  disabled={!pasteText.trim()}
+                  style={{ ...smallBtn, background: theme.bg, width: "100%", opacity: pasteText.trim() ? 1 : 0.5 }}
+                >
+                  Verder
+                </button>
+              </>
+            )}
+
+            {pasteRows && (
+              <>
+                {pasteRows.length === 0 && (
+                  <div style={{ fontFamily: FONT_BODY, fontSize: 14, color: THEME.textMuted, padding: "12px 0" }}>
+                    Ik kon hier geen ingrediënten in vinden.
+                  </div>
+                )}
+                {pasteRows.length > 0 && (
+                  <>
+                    {pasteRows.some((r) => !r.store) && (
+                      <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 10 }}>
+                        <div style={{ fontFamily: FONT_BODY, fontSize: 12, color: THEME.textMuted, fontWeight: 600, whiteSpace: "nowrap" }}>
+                          Zonder winkel naar:
+                        </div>
+                        <select
+                          value=""
+                          onChange={(e) => {
+                            const v = e.target.value;
+                            if (!v) return;
+                            setPasteRows((rows) => rows.map((r) => (r.store ? r : { ...r, store: v })));
+                          }}
+                          style={{ ...inputStyle, flex: 1, minWidth: 0, padding: "6px 8px", fontSize: 13 }}
+                        >
+                          <option value="">Kies winkel…</option>
+                          {data.stores.map((st) => (
+                            <option key={st} value={st}>{st}</option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
+                    <div style={{ overflowY: "auto", flex: 1, minHeight: 0, marginBottom: 12, display: "flex", flexDirection: "column", gap: 6 }}>
+                      {pasteRows.map((r) => (
+                        <div
+                          key={r.id}
+                          style={{ display: "flex", alignItems: "center", gap: 8, padding: "8px 10px", border: `1px solid ${THEME.borderStrong}`, borderRadius: 10, opacity: r.checked ? 1 : 0.5 }}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={r.checked}
+                            onChange={(e) => updatePasteRow(r.id, { checked: e.target.checked })}
+                            style={{ width: 18, height: 18, flexShrink: 0 }}
+                          />
+                          <div style={{ flex: 1, minWidth: 0 }}>
+                            <input
+                              value={r.text}
+                              onChange={(e) => updatePasteRow(r.id, { text: e.target.value })}
+                              style={{ ...inputStyle, width: "100%", padding: "4px 6px", fontSize: 14, border: "none", background: "transparent", fontWeight: 600 }}
+                            />
+                            {r.amount && (
+                              <div style={{ fontFamily: FONT_BODY, fontSize: 12, color: THEME.textMuted, padding: "0 6px" }}>{r.amount}</div>
+                            )}
+                          </div>
+                          <select
+                            value={r.store}
+                            onChange={(e) => updatePasteRow(r.id, { store: e.target.value, remembered: false })}
+                            style={{
+                              ...inputStyle,
+                              width: 118,
+                              flexShrink: 0,
+                              padding: "6px 8px",
+                              fontSize: 13,
+                              borderColor: r.checked && !r.store ? THEME.accentDeep : THEME.borderStrong,
+                            }}
+                          >
+                            <option value="">Winkel…</option>
+                            {data.stores.map((st) => (
+                              <option key={st} value={st}>{st}</option>
+                            ))}
+                          </select>
+                        </div>
+                      ))}
+                    </div>
+                    {(() => {
+                      const missing = pasteRows.filter((r) => r.checked && !r.store).length;
+                      const ready = pasteRows.filter((r) => r.checked && r.store && r.text.trim()).length;
+                      return (
+                        <>
+                          {missing > 0 && (
+                            <div style={{ fontFamily: FONT_BODY, fontSize: 12, color: THEME.textMuted, marginBottom: 8 }}>
+                              Kies nog een winkel bij {missing} {missing === 1 ? "item" : "items"}, of haal het vinkje weg.
+                            </div>
+                          )}
+                          <div style={{ display: "flex", gap: 8 }}>
+                            <button
+                              onClick={confirmPasteToGroceries}
+                              disabled={missing > 0 || ready === 0}
+                              style={{ ...smallBtn, background: theme.bg, flex: 1, opacity: missing > 0 || ready === 0 ? 0.5 : 1 }}
+                            >
+                              Zet {ready} op de lijst
+                            </button>
+                            <button
+                              onClick={() => setPasteRows(null)}
+                              style={{ ...smallBtn, background: "#fff", color: THEME.textMuted, border: `1px solid ${THEME.borderStrong}` }}
+                            >
+                              Terug
+                            </button>
+                          </div>
+                        </>
+                      );
+                    })()}
+                  </>
+                )}
+                {pasteRows.length === 0 && (
+                  <button onClick={() => setPasteRows(null)} style={{ ...smallBtn, background: theme.bg, width: "100%" }}>
+                    Terug
+                  </button>
+                )}
+              </>
+            )}
           </div>
         </div>
       )}
