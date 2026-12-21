@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from "react";
-import { ShoppingCart, CreditCard, Plus, X, Check, Store, User, Loader2, Trash2, Calendar, Home, ListChecks, Star, GripVertical, MapPin, UtensilsCrossed, Pencil, Baby, ClipboardPaste } from "lucide-react";
+import { ShoppingCart, CreditCard, Plus, X, Check, Store, User, Loader2, Trash2, Calendar, Home, ListChecks, Star, GripVertical, MapPin, UtensilsCrossed, Pencil, Baby, ClipboardPaste, Palette } from "lucide-react";
 import { createClient } from "@supabase/supabase-js";
 import { DndContext, closestCenter, PointerSensor, useSensor, useSensors } from "@dnd-kit/core";
 import { SortableContext, verticalListSortingStrategy, useSortable, arrayMove } from "@dnd-kit/sortable";
@@ -72,21 +72,86 @@ const STORE_COLORS = {
   Makro: { bg: "#FFCB05", text: "#0F2A4A" },
 };
 const DEFAULT_STORES = ["Albert Heijn", "Amazing Oriental", "Makro"];
-const CARD_COLORS = ["#00539B", "#C8272A", "#FFCB05", "#2B7A4B", "#6B4E9C", "#0F2A4A"];
-
-const STORE_COLOR_PALETTE = [
-  { bg: "#00539B", text: "#FFFFFF" },
-  { bg: "#C8272A", text: "#FFFFFF" },
-  { bg: "#FFCB05", text: "#0F2A4A" },
-  { bg: "#2B7A4B", text: "#FFFFFF" },
-  { bg: "#6B4E9C", text: "#FFFFFF" },
-  { bg: "#E08A2C", text: "#FFFFFF" },
-  { bg: "#2E86DE", text: "#FFFFFF" },
-  { bg: "#0F2A4A", text: "#FFFFFF" },
+const COLOR_CHOICES = [
+  "#00539B", "#C8272A", "#FFCB05", "#2B7A4B", "#6B4E9C", "#E08A2C", "#2E86DE", "#0F2A4A",
+  "#E0457B", "#14A3A3", "#7A4A2A", "#6B7785", "#8BC34A", "#F5A623", "#D84315", "#3F51B5", "#00897B", "#111111",
 ];
+const CARD_COLORS = COLOR_CHOICES;
+
+function readableTextOn(hex) {
+  const m = /^#?([0-9a-f]{6})$/i.exec(hex || "");
+  if (!m) return "#FFFFFF";
+  const n = parseInt(m[1], 16);
+  const lin = (v) => {
+    const c = v / 255;
+    return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+  };
+  const L = 0.2126 * lin((n >> 16) & 255) + 0.7152 * lin((n >> 8) & 255) + 0.0722 * lin(n & 255);
+  const whiteContrast = 1.05 / (L + 0.05);
+  const darkContrast = (L + 0.05) / (0.022 + 0.05);
+  return whiteContrast >= darkContrast ? "#FFFFFF" : "#0F2A4A";
+}
+
+const STORE_COLOR_PALETTE = COLOR_CHOICES.map((bg) => ({ bg, text: readableTextOn(bg) }));
+
+function ColorChoices({ value, onChange }) {
+  const v = (value || "").toLowerCase();
+  const isPreset = COLOR_CHOICES.some((c) => c.toLowerCase() === v);
+  const inputRef = useRef(null);
+  const onChangeRef = useRef(onChange);
+  onChangeRef.current = onChange;
+  useEffect(() => {
+    const el = inputRef.current;
+    if (!el) return undefined;
+    const handler = (e) => onChangeRef.current(e.target.value.toUpperCase());
+    el.addEventListener("change", handler);
+    return () => el.removeEventListener("change", handler);
+  }, []);
+  return (
+    <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+      {COLOR_CHOICES.map((c) => (
+        <button
+          key={c}
+          onClick={() => onChange(c)}
+          aria-label={c}
+          style={{
+            width: 28,
+            height: 28,
+            borderRadius: 999,
+            background: c,
+            border: v === c.toLowerCase() ? "3px solid #1E2A38" : "1px solid rgba(0,0,0,0.12)",
+            cursor: "pointer",
+            padding: 0,
+          }}
+        />
+      ))}
+      <label
+        title="Eigen kleur"
+        style={{
+          position: "relative",
+          width: 28,
+          height: 28,
+          borderRadius: 999,
+          overflow: "hidden",
+          cursor: "pointer",
+          background: !isPreset && v ? value : "conic-gradient(#E0457B, #F5A623, #8BC34A, #14A3A3, #3F51B5, #E0457B)",
+          border: !isPreset && v ? "3px solid #1E2A38" : "1px solid rgba(0,0,0,0.12)",
+          boxSizing: "border-box",
+        }}
+      >
+        <input
+          ref={inputRef}
+          type="color"
+          defaultValue={/^#[0-9a-f]{6}$/i.test(value || "") ? value : "#00539B"}
+          style={{ position: "absolute", inset: 0, width: "100%", height: "100%", opacity: 0, cursor: "pointer" }}
+        />
+      </label>
+    </div>
+  );
+}
 
 function colorFor(store, customColors) {
-  return STORE_COLORS[store] || (customColors && customColors[store]) || { bg: "#0F2A4A", text: "#FFFFFF" };
+  return (customColors && customColors[store]) || STORE_COLORS[store] || { bg: "#0F2A4A", text: "#FFFFFF" };
 }
 
 const CODE128_PATTERNS = [
@@ -932,6 +997,8 @@ export default function HuishoudApp() {
   const [showAddCard, setShowAddCard] = useState(false);
   const [newStoreName, setNewStoreName] = useState("");
   const [newStoreColor, setNewStoreColor] = useState(STORE_COLOR_PALETTE[0]);
+  const [colorEditStore, setColorEditStore] = useState(null);
+  const [colorEditCardId, setColorEditCardId] = useState(null);
   const [newCard, setNewCard] = useState({ store: "", number: "", color: CARD_COLORS[0] });
   const [openCardId, setOpenCardId] = useState(null);
   const [showAddTodo, setShowAddTodo] = useState(false);
@@ -1398,6 +1465,20 @@ export default function HuishoudApp() {
     save({ ...data, cards });
     setNewCard({ store: "", number: "", color: CARD_COLORS[0] });
     setShowAddCard(false);
+  };
+
+  const setStoreColor = (store, hex) => {
+    save({ ...data, storeColors: { ...data.storeColors, [store]: { bg: hex, text: readableTextOn(hex) } } });
+  };
+
+  const resetStoreColor = (store) => {
+    const next = { ...data.storeColors };
+    delete next[store];
+    save({ ...data, storeColors: next });
+  };
+
+  const setCardColor = (id, hex) => {
+    save({ ...data, cards: data.cards.map((c) => (c.id === id ? { ...c, color: hex } : c)) });
   };
 
   const removeCard = (id) => {
@@ -2392,6 +2473,19 @@ export default function HuishoudApp() {
                     {active && (
                       <span
                         role="button"
+                        aria-label="Kleur wijzigen"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setColorEditStore((cur) => (cur === s ? null : s));
+                        }}
+                        style={{ display: "flex", alignItems: "center", opacity: 0.85 }}
+                      >
+                        <Palette size={13} />
+                      </span>
+                    )}
+                    {active && (
+                      <span
+                        role="button"
                         onClick={(e) => {
                           e.stopPropagation();
                           setStoreToDelete(s);
@@ -2473,22 +2567,8 @@ export default function HuishoudApp() {
                 <div style={{ fontFamily: FONT_BODY, fontSize: 11, color: THEME.textMuted, fontWeight: 600, marginBottom: 6 }}>
                   Kleur
                 </div>
-                <div style={{ display: "flex", gap: 8, marginBottom: 12, flexWrap: "wrap" }}>
-                  {STORE_COLOR_PALETTE.map((c) => (
-                    <button
-                      key={c.bg}
-                      onClick={() => setNewStoreColor(c)}
-                      style={{
-                        width: 28,
-                        height: 28,
-                        borderRadius: 999,
-                        background: c.bg,
-                        border: newStoreColor.bg === c.bg ? "3px solid #1E2A38" : "1px solid rgba(0,0,0,0.08)",
-                        cursor: "pointer",
-                        padding: 0,
-                      }}
-                    />
-                  ))}
+                <div style={{ marginBottom: 12 }}>
+                  <ColorChoices value={newStoreColor.bg} onChange={(hex) => setNewStoreColor({ bg: hex, text: readableTextOn(hex) })} />
                 </div>
                 <div style={{ display: "flex", gap: 8 }}>
                   <button onClick={addStore} style={{ ...smallBtn, background: newStoreColor.bg, color: newStoreColor.text, flex: 1 }}>
@@ -2505,6 +2585,33 @@ export default function HuishoudApp() {
                     Annuleren
                   </button>
                 </div>
+              </div>
+            )}
+
+            {colorEditStore && colorEditStore === activeStore && (
+              <div style={{ background: "#fff", borderRadius: 12, padding: 12, border: `1px solid ${THEME.border}`, marginBottom: 14 }}>
+                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 8 }}>
+                  <div style={{ fontFamily: FONT_BODY, fontSize: 11, color: THEME.textMuted, fontWeight: 600 }}>
+                    Kleur van {activeStore}
+                  </div>
+                  <div style={{ display: "flex", gap: 12 }}>
+                    {data.storeColors?.[activeStore] && STORE_COLORS[activeStore] && (
+                      <button
+                        onClick={() => resetStoreColor(activeStore)}
+                        style={{ background: "none", border: "none", padding: 0, color: THEME.textMuted, fontFamily: FONT_BODY, fontSize: 12, fontWeight: 600, cursor: "pointer" }}
+                      >
+                        Standaard
+                      </button>
+                    )}
+                    <button
+                      onClick={() => setColorEditStore(null)}
+                      style={{ background: "none", border: "none", padding: 0, color: theme.bg, fontFamily: FONT_BODY, fontSize: 12, fontWeight: 700, cursor: "pointer" }}
+                    >
+                      Klaar
+                    </button>
+                  </div>
+                </div>
+                <ColorChoices value={colorFor(activeStore, data.storeColors).bg} onChange={(hex) => setStoreColor(activeStore, hex)} />
               </div>
             )}
 
@@ -2915,20 +3022,48 @@ export default function HuishoudApp() {
                   Nog geen klantkaarten toegevoegd.
                 </div>
               )}
-              {data.cards.map((c) => (
+              {data.cards.map((c) => {
+                const fg = readableTextOn(c.color);
+                const fgSoft = fg === "#FFFFFF" ? "rgba(255,255,255,0.2)" : "rgba(15,42,74,0.12)";
+                return (
+                <div key={c.id}>
                 <div
-                  key={c.id}
                   onClick={() => setOpenCardId(c.id)}
                   style={{
                     borderRadius: 16,
                     padding: "18px 18px",
                     background: c.color,
-                    color: "#fff",
+                    color: fg,
                     position: "relative",
                     boxShadow: "0 4px 14px rgba(15,42,74,0.18)",
                     cursor: "pointer",
                   }}
                 >
+                  <button
+                    onClick={(ev) => {
+                      ev.stopPropagation();
+                      setColorEditCardId((cur) => (cur === c.id ? null : c.id));
+                    }}
+                    aria-label="Kleur wijzigen"
+                    style={{
+                      position: "absolute",
+                      top: 12,
+                      right: 42,
+                      background: fgSoft,
+                      border: "none",
+                      borderRadius: 999,
+                      width: 22,
+                      height: 22,
+                      color: fg,
+                      cursor: "pointer",
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "center",
+                      padding: 0,
+                    }}
+                  >
+                    <Palette size={12} />
+                  </button>
                   <button
                     onClick={(ev) => {
                       ev.stopPropagation();
@@ -2938,12 +3073,12 @@ export default function HuishoudApp() {
                       position: "absolute",
                       top: 12,
                       right: 12,
-                      background: "rgba(255,255,255,0.2)",
+                      background: fgSoft,
                       border: "none",
                       borderRadius: 999,
                       width: 22,
                       height: 22,
-                      color: "#fff",
+                      color: fg,
                       cursor: "pointer",
                     }}
                   >
@@ -2954,7 +3089,25 @@ export default function HuishoudApp() {
                     {c.number}
                   </div>
                 </div>
-              ))}
+                {colorEditCardId === c.id && (
+                  <div style={{ background: "#fff", borderRadius: 12, padding: 12, border: `1px solid ${THEME.border}`, marginTop: 8 }}>
+                    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 8 }}>
+                      <div style={{ fontFamily: FONT_BODY, fontSize: 11, color: THEME.textMuted, fontWeight: 600 }}>
+                        Kleur van {c.store}
+                      </div>
+                      <button
+                        onClick={() => setColorEditCardId(null)}
+                        style={{ background: "none", border: "none", padding: 0, color: theme.bg, fontFamily: FONT_BODY, fontSize: 12, fontWeight: 700, cursor: "pointer" }}
+                      >
+                        Klaar
+                      </button>
+                    </div>
+                    <ColorChoices value={c.color} onChange={(hex) => setCardColor(c.id, hex)} />
+                  </div>
+                )}
+                </div>
+                );
+              })}
             </div>
 
             {showAddCard ? (
@@ -2971,21 +3124,8 @@ export default function HuishoudApp() {
                   placeholder="Kaartnummer"
                   style={{ ...inputStyle, width: "100%", marginBottom: 10 }}
                 />
-                <div style={{ display: "flex", gap: 6, marginBottom: 12 }}>
-                  {CARD_COLORS.map((col) => (
-                    <button
-                      key={col}
-                      onClick={() => setNewCard({ ...newCard, color: col })}
-                      style={{
-                        width: 24,
-                        height: 24,
-                        borderRadius: 999,
-                        background: col,
-                        border: newCard.color === col ? `2px solid ${THEME.text}` : "2px solid transparent",
-                        cursor: "pointer",
-                      }}
-                    />
-                  ))}
+                <div style={{ marginBottom: 12 }}>
+                  <ColorChoices value={newCard.color} onChange={(hex) => setNewCard({ ...newCard, color: hex })} />
                 </div>
                 <div style={{ display: "flex", gap: 8 }}>
                   <button onClick={addCard} style={{ ...smallBtn, background: theme.bg, flex: 1 }}>Kaart opslaan</button>
@@ -4791,12 +4931,12 @@ export default function HuishoudApp() {
                   position: "absolute",
                   top: 20,
                   right: 20,
-                  background: "rgba(255,255,255,0.2)",
+                  background: readableTextOn(c.color) === "#FFFFFF" ? "rgba(255,255,255,0.2)" : "rgba(15,42,74,0.12)",
                   border: "none",
                   borderRadius: 999,
                   width: 34,
                   height: 34,
-                  color: "#fff",
+                  color: readableTextOn(c.color),
                   cursor: "pointer",
                   display: "flex",
                   alignItems: "center",
@@ -4805,10 +4945,10 @@ export default function HuishoudApp() {
               >
                 <X size={18} />
               </button>
-              <div style={{ fontFamily: FONT_DISPLAY, fontSize: 26, color: "#fff", marginBottom: 6, textAlign: "center" }}>
+              <div style={{ fontFamily: FONT_DISPLAY, fontSize: 26, color: readableTextOn(c.color), marginBottom: 6, textAlign: "center" }}>
                 {c.store}
               </div>
-              <div style={{ fontFamily: FONT_MONO, fontSize: 17, letterSpacing: 2, color: "#fff", opacity: 0.9, marginBottom: 28 }}>
+              <div style={{ fontFamily: FONT_MONO, fontSize: 17, letterSpacing: 2, color: readableTextOn(c.color), opacity: 0.9, marginBottom: 28 }}>
                 {c.number}
               </div>
               <div
@@ -4817,7 +4957,7 @@ export default function HuishoudApp() {
               >
                 <Barcode128 value={c.number} height={90} />
               </div>
-              <div style={{ fontFamily: FONT_BODY, fontSize: 12, color: "rgba(255,255,255,0.75)", marginTop: 24 }}>
+              <div style={{ fontFamily: FONT_BODY, fontSize: 12, color: readableTextOn(c.color), opacity: 0.75, marginTop: 24 }}>
                 Tik ergens om te sluiten
               </div>
             </div>
